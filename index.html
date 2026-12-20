@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>简易版 3D FPS（手机触屏版）</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #111;
+            color: #fff;
+            font-family: monospace;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .app {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            gap: 8px;
+        }
+        .hud {
+            width: 100%;
+            max-width: 760px;
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 12px;
+            background: #222;
+            border: 1px solid #444;
+            font-size: 15px;
+            flex-shrink: 0;
+        }
+        .stage {
+            position: relative;
+            width: 100%;
+            max-width: 760px;
+            flex: 1;
+            max-height: 76vh;
+            border: 2px solid #444;
+            background: #000;
+            overflow: hidden;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: crosshair;
+            touch-action: none;
+        }
+        /* 触屏控制层 */
+        .touch-controls {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .joy-zone {
+            position: absolute;
+            left: 18px;
+            bottom: 18px;
+            width: 132px;
+            height: 132px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.08);
+            border: 2px solid rgba(255, 255, 255, 0.28);
+            pointer-events: auto;
+            touch-action: none;
+        }
+        .joy-knob {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 54px;
+            height: 54px;
+            margin-left: -27px;
+            margin-top: -27px;
+            border-radius: 50%;
+            background: rgba(0, 255, 128, 0.45);
+            border: 2px solid rgba(255, 255, 255, 0.75);
+            transform: translate(0px, 0px);
+            pointer-events: none;
+        }
+        .look-zone {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 65%;
+            height: 100%;
+            pointer-events: auto;
+            touch-action: none;
+        }
+        .fire-btn {
+            position: absolute;
+            right: 22px;
+            bottom: 24px;
+            width: 92px;
+            height: 92px;
+            border-radius: 50%;
+            background: rgba(220, 53, 69, 0.65);
+            border: 3px solid rgba(255, 255, 255, 0.85);
+            color: #fff;
+            font-size: 18px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            touch-action: none;
+            z-index: 2;
+        }
+        .fire-btn:active, .fire-btn.active {
+            transform: scale(0.93);
+            background: rgba(255, 80, 95, 0.9);
+        }
+        .info {
+            font-size: 12px;
+            color: #aaa;
+            text-align: center;
+            flex-shrink: 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <div class="hud">
+            <div>HP: <span id="hp">100</span></div>
+            <div>得分: <span id="score">0</span></div>
+            <div>剩余敌人: <span id="enemies-left">0</span></div>
+        </div>
+
+        <div class="stage" id="stage">
+            <canvas id="game" width="640" height="400"></canvas>
+            <div class="touch-controls">
+                <div class="joy-zone" id="joy-zone">
+                    <div class="joy-knob" id="joy-knob"></div>
+                </div>
+                <div class="look-zone" id="look-zone"></div>
+                <button class="fire-btn" id="fire-btn" type="button">开火</button>
+            </div>
+        </div>
+
+        <div class="info">
+            手机：左下摇杆移动 · 右侧滑动转向 · 右下开火 ｜ 电脑：WASD 移动 · 点击画面锁视角 · 左键/空格射击
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+const map = [
+    [1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,0,0,0,0,1],
+    [1,0,1,1,0,0,0,1,0,1,0,1],
+    [1,0,1,0,0,0,0,1,0,0,0,1],
+    [1,0,0,0,0,1,0,0,0,0,0,1],
+    [1,0,0,0,0,1,0,0,1,0,0,1],
+    [1,0,1,0,0,0,0,0,1,0,0,1],
+    [1,0,1,1,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,1,1,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1]
+];
+
+const player = {
+    x: 1.5,
+    y: 1.5,
+    dir: 0,
+    rotSpeed: 0.0032,
+    touchRotSpeed: 0.0075,
+    moveSpeed: 0.06,
+    hp: 100,
+    score: 0
+};
+
+let enemies = [
+    { x: 4.5, y: 2.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 8.5, y: 3.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 6.5, y: 7.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 10.5, y: 8.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 3.5, y: 6.5, alive: true, hp: 2, hurtTimer: 0 }
+];
+
+let gunRecoil = 0;
+let shootFlash = 0;
+let firingHeld = false;
+
+// 键盘状态（电脑兼容）
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') shoot();
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+// 桌面鼠标锁定与射击
+canvas.addEventListener('click', () => {
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+        try { canvas.requestPointerLock(); } catch (_) {}
+    } else {
+        shoot();
+    }
+});
+document.addEventListener('mousemove', e => {
+    if (document.pointerLockElement === canvas) {
+        player.dir += e.movementX * player.rotSpeed;
+    }
+});
+
+// 虚拟摇杆状态
+const joyZone = document.getElementById('joy-zone');
+const joyKnob = document.getElementById('joy-knob');
+const joyRadius = 40;
+let joyTouchId = null;
+let joyVec = { x: 0, y: 0 }; // x: 左右, y: 前后(-1前, 1后)
+
+function updateJoystick(clientX, clientY) {
+    const rect = joyZone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > joyRadius) {
+        dx = (dx / dist) * joyRadius;
+        dy = (dy / dist) * joyRadius;
+    }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyVec.x = dx / joyRadius;
+    joyVec.y = dy / joyRadius;
+}
+
+function resetJoystick() {
+    joyTouchId = null;
+    joyVec.x = 0;
+    joyVec.y = 0;
+    joyKnob.style.transform = 'translate(0px, 0px)';
+}
+
+joyZone.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (joyTouchId !== null) return;
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateJoystick(t.clientX, t.clientY);
+}, { passive: false });
+
+joyZone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+            updateJoystick(t.clientX, t.clientY);
+        }
+    }
+}, { passive: false });
+
+function onJoyEnd(e) {
+    for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) resetJoystick();
+    }
+}
+joyZone.addEventListener('touchend', onJoyEnd);
+joyZone.addEventListener('touchcancel', onJoyEnd);
+
+// 右侧滑动转向状态
+const lookZone = document.getElementById('look-zone');
+let lookTouchId = null;
+let lastLookX = 0;
+
+lookZone.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (lookTouchId !== null) return;
+    const t = e.changedTouches[0];
+    lookTouchId = t.identifier;
+    lastLookX = t.clientX;
+}, { passive: false });
+
+lookZone.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+        if (t.identifier === lookTouchId) {
+            const dx = t.clientX - lastLookX;
+            lastLookX = t.clientX;
+            player.dir += dx * player.touchRotSpeed;
+        }
+    }
+}, { passive: false });
+
+function onLookEnd(e) {
+    for (const t of e.changedTouches) {
+        if (t.identifier === lookTouchId) lookTouchId = null;
+    }
+}
+lookZone.addEventListener('touchend', onLookEnd);
+lookZone.addEventListener('touchcancel', onLookEnd);
+
+// 开火按钮（支持点按与长按连射）
+const fireBtn = document.getElementById('fire-btn');
+fireBtn.addEventListener('touchstart', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    firingHeld = true;
+    fireBtn.classList.add('active');
+    shoot();
+}, { passive: false });
+
+function stopFire(e) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    firingHeld = false;
+    fireBtn.classList.remove('active');
+}
+fireBtn.addEventListener('touchend', stopFire);
+fireBtn.addEventListener('touchcancel', stopFire);
+fireBtn.addEventListener('mousedown', e => {
+    e.stopPropagation();
+    firingHeld = true;
+    shoot();
+});
+window.addEventListener('mouseup', () => { firingHeld = false; });
+
+const zBuffer = new Array(W);
+
+function shoot() {
+    if (gunRecoil > 0.22) return;
+    gunRecoil = 1.0;
+    shootFlash = 4;
+
+    let closestEnemy = null;
+    let minDist = Infinity;
+
+    for (let e of enemies) {
+        if (!e.alive) continue;
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        const dist = Math.hypot(dx, dy);
+
+        let angle = Math.atan2(dy, dx) - player.dir;
+        while (angle < -Math.PI) angle += Math.PI * 2;
+        while (angle > Math.PI) angle -= Math.PI * 2;
+
+        if (Math.abs(angle) < 0.14 && dist < zBuffer[Math.floor(W / 2)]) {
+            if (dist < minDist) {
+                minDist = dist;
+                closestEnemy = e;
+            }
+        }
+    }
+
+    if (closestEnemy) {
+        closestEnemy.hp--;
+        closestEnemy.hurtTimer = 10;
+        if (closestEnemy.hp <= 0) {
+            closestEnemy.alive = false;
+            player.score += 100;
+            updateHUD();
+        }
+    }
+}
+
+function isWall(x, y) {
+    const mx = Math.floor(x);
+    const my = Math.floor(y);
+    if (my < 0 || my >= map.length || mx < 0 || mx >= map[0].length) return true;
+    return map[my][mx] === 1;
+}
+
+function update() {
+    let forward = 0;
+    let strafe = 0;
+
+    if (keys['KeyW']) forward += 1;
+    if (keys['KeyS']) forward -= 1;
+    if (keys['KeyA']) strafe -= 1;
+    if (keys['KeyD']) strafe += 1;
+
+    // 摇杆输入叠加（死区 0.12 防漂移）
+    if (Math.abs(joyVec.y) > 0.12) forward -= joyVec.y;
+    if (Math.abs(joyVec.x) > 0.12) strafe += joyVec.x;
+
+    let moveX = Math.cos(player.dir) * forward - Math.sin(player.dir) * strafe;
+    let moveY = Math.sin(player.dir) * forward + Math.cos(player.dir) * strafe;
+
+    const len = Math.hypot(moveX, moveY);
+    if (len > 0) {
+        const speedScale = Math.min(1, len);
+        moveX = (moveX / len) * player.moveSpeed * speedScale;
+        moveY = (moveY / len) * player.moveSpeed * speedScale;
+        if (!isWall(player.x + moveX, player.y)) player.x += moveX;
+        if (!isWall(player.x, player.y + moveY)) player.y += moveY;
+    }
+
+    if (firingHeld) shoot();
+    if (gunRecoil > 0) gunRecoil = Math.max(0, gunRecoil - 0.15);
+    if (shootFlash > 0) shootFlash--;
+
+    for (let e of enemies) {
+        if (e.hurtTimer > 0) e.hurtTimer--;
+    }
+}
+
+function render() {
+    ctx.fillStyle = '#2a2a35';
+    ctx.fillRect(0, 0, W, H / 2);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, H / 2, W, H / 2);
+
+    const fov = Math.PI / 3;
+
+    for (let i = 0; i < W; i++) {
+        const rayAngle = (player.dir - fov / 2) + (i / W) * fov;
+        const eyeX = Math.cos(rayAngle);
+        const eyeY = Math.sin(rayAngle);
+
+        let dist = 0;
+        let hitWall = false;
+        while (!hitWall && dist < 20) {
+            dist += 0.05;
+            if (isWall(player.x + eyeX * dist, player.y + eyeY * dist)) hitWall = true;
+        }
+
+        const correctedDist = dist * Math.cos(rayAngle - player.dir);
+        zBuffer[i] = dist;
+
+        const wallHeight = Math.min(H * 2, H / correctedDist);
+        const wallTop = (H - wallHeight) / 2;
+        const shade = Math.max(30, 220 - correctedDist * 22);
+        ctx.fillStyle = `rgb(${shade * 0.6}, ${shade * 0.7}, ${shade * 0.8})`;
+        ctx.fillRect(i, wallTop, 1, wallHeight);
+    }
+
+    const sortedEnemies = enemies
+        .filter(e => e.alive)
+        .map(e => ({ ...e, dist: Math.hypot(e.x - player.x, e.y - player.y) }))
+        .sort((a, b) => b.dist - a.dist);
+
+    for (let e of sortedEnemies) {
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        let angle = Math.atan2(dy, dx) - player.dir;
+        while (angle < -Math.PI) angle += Math.PI * 2;
+        while (angle > Math.PI) angle -= Math.PI * 2;
+
+        if (Math.abs(angle) < fov / 2 + 0.2) {
+            const screenX = (angle / fov + 0.5) * W;
+            const size = Math.min(H * 1.5, (H / e.dist) * 0.7);
+            const top = (H - size) / 2;
+            const centerCol = Math.floor(screenX);
+            if (centerCol >= 0 && centerCol < W && e.dist < zBuffer[centerCol]) {
+                ctx.fillStyle = e.hurtTimer > 0 ? '#fff' : '#d93838';
+                ctx.fillRect(screenX - size / 4, top + size * 0.2, size / 2, size * 0.8);
+                ctx.fillStyle = '#ffeb3b';
+                ctx.fillRect(screenX - size / 8, top + size * 0.35, size / 10, size / 10);
+                ctx.fillRect(screenX + size / 20, top + size * 0.35, size / 10, size / 10);
+            }
+        }
+    }
+
+    // 准星
+    ctx.strokeStyle = '#0f0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 10, H / 2); ctx.lineTo(W / 2 + 10, H / 2);
+    ctx.moveTo(W / 2, H / 2 - 10); ctx.lineTo(W / 2, H / 2 + 10);
+    ctx.stroke();
+
+    // 枪口与火焰
+    const gunY = H - 110 + gunRecoil * 25;
+    if (shootFlash > 0) {
+        ctx.fillStyle = '#ffaa00';
+        ctx.beginPath();
+        ctx.arc(W / 2, gunY, 25 + Math.random() * 15, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.fillStyle = '#444';
+    ctx.fillRect(W / 2 - 20, gunY, 40, 120);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(W / 2 - 12, gunY - 20, 24, 30);
+
+    // 小地图
+    const mScale = 7;
+    for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+            ctx.fillStyle = map[r][c] ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.4)';
+            ctx.fillRect(10 + c * mScale, 10 + r * mScale, mScale, mScale);
+        }
+    }
+    ctx.fillStyle = '#f00';
+    enemies.forEach(e => {
+        if (e.alive) ctx.fillRect(10 + e.x * mScale - 2, 10 + e.y * mScale - 2, 4, 4);
+    });
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(10 + player.x * mScale - 2, 10 + player.y * mScale - 2, 4, 4);
+}
+
+function updateHUD() {
+    document.getElementById('hp').textContent = player.hp;
+    document.getElementById('score').textContent = player.score;
+    document.getElementById('enemies-left').textContent = enemies.filter(e => e.alive).length;
+}
+
+function loop() {
+    update();
+    render();
+    requestAnimationFrame(loop);
+}
+
+updateHUD();
+loop();
+</script>
+</body>
+</html>
