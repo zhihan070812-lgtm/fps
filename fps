@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>简易版 3D FPS 射击游戏</title>
+    <style>
+        body {
+            margin: 0;
+            background: #111;
+            color: #fff;
+            font-family: monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 3px solid #444;
+            cursor: crosshair;
+            background: #000;
+        }
+        .hud {
+            width: 640px;
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            background: #222;
+            box-sizing: border-box;
+            font-size: 18px;
+        }
+        .info {
+            margin-top: 10px;
+            color: #aaa;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="hud">
+        <div>HP: <span id="hp">100</span></div>
+        <div>得分: <span id="score">0</span></div>
+        <div>剩余敌人: <span id="enemies-left">0</span></div>
+    </div>
+
+    <canvas id="game" width="640" height="400"></canvas>
+
+    <div class="info">
+        操作说明：<b>WASD</b> 移动 | <b>鼠标移动</b> 转向 (点击画面锁定视角) | <b>左键/空格</b> 射击 | <b>ESC</b> 解锁鼠标
+    </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+// 地图 (1 = 墙壁, 0 = 空地)
+const map = [
+    [1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,0,0,0,0,0,0,0,0,0,0,1],
+    [1,0,1,1,0,0,0,1,0,1,0,1],
+    [1,0,1,0,0,0,0,1,0,0,0,1],
+    [1,0,0,0,0,1,0,0,0,0,0,1],
+    [1,0,0,0,0,1,0,0,1,0,0,1],
+    [1,0,1,0,0,0,0,0,1,0,0,1],
+    [1,0,1,1,0,0,0,0,0,0,0,1],
+    [1,0,0,0,0,1,1,0,0,0,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1]
+];
+
+// 玩家状态
+const player = {
+    x: 1.5,
+    y: 1.5,
+    dir: 0,       // 朝向角度
+    rotSpeed: 0.003,
+    moveSpeed: 0.06,
+    hp: 100,
+    score: 0
+};
+
+// 敌人列表
+let enemies = [
+    { x: 4.5, y: 2.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 8.5, y: 3.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 6.5, y: 7.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 10.5, y: 8.5, alive: true, hp: 2, hurtTimer: 0 },
+    { x: 3.5, y: 6.5, alive: true, hp: 2, hurtTimer: 0 }
+];
+
+// 武器开火动画状态
+let gunRecoil = 0;
+let shootFlash = 0;
+
+// 按键记录
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') shoot();
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+// 鼠标锁定与视角转动
+canvas.addEventListener('click', () => {
+    if (document.pointerLockElement !== canvas) {
+        canvas.requestPointerLock();
+    } else {
+        shoot();
+    }
+});
+
+document.addEventListener('mousemove', e => {
+    if (document.pointerLockElement === canvas) {
+        player.dir += e.movementX * player.rotSpeed;
+    }
+});
+
+// 射线投射深度缓冲 (用于敌人遮挡)
+const zBuffer = new Array(W);
+
+// 射击逻辑
+function shoot() {
+    if (gunRecoil > 0.2) return; // 简单射速限制
+    gunRecoil = 1.0;
+    shootFlash = 4;
+
+    // 检查准星附近是否有敌人
+    let closestEnemy = null;
+    let minDist = Infinity;
+
+    for (let e of enemies) {
+        if (!e.alive) continue;
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        const dist = Math.hypot(dx, dy);
+        
+        // 计算敌人相对于玩家视角的角度
+        let angle = Math.atan2(dy, dx) - player.dir;
+        while (angle < -Math.PI) angle += Math.PI * 2;
+        while (angle > Math.PI) angle -= Math.PI * 2;
+
+        // 如果敌人在准星范围内 (角度差很小) 且没有被墙挡住
+        if (Math.abs(angle) < 0.12 && dist < zBuffer[Math.floor(W / 2)]) {
+            if (dist < minDist) {
+                minDist = dist;
+                closestEnemy = e;
+            }
+        }
+    }
+
+    if (closestEnemy) {
+        closestEnemy.hp--;
+        closestEnemy.hurtTimer = 10;
+        if (closestEnemy.hp <= 0) {
+            closestEnemy.alive = false;
+            player.score += 100;
+            updateHUD();
+        }
+    }
+}
+
+// 碰撞检测
+function isWall(x, y) {
+    const mx = Math.floor(x);
+    const my = Math.floor(y);
+    if (my < 0 || my >= map.length || mx < 0 || mx >= map[0].length) return true;
+    return map[my][mx] === 1;
+}
+
+// 更新逻辑
+function update() {
+    // 移动
+    let moveX = 0, moveY = 0;
+    if (keys['KeyW']) { moveX += Math.cos(player.dir); moveY += Math.sin(player.dir); }
+    if (keys['KeyS']) { moveX -= Math.cos(player.dir); moveY -= Math.sin(player.dir); }
+    if (keys['KeyA']) { moveX += Math.sin(player.dir); moveY -= Math.cos(player.dir); }
+    if (keys['KeyD']) { moveX -= Math.sin(player.dir); moveY += Math.cos(player.dir); }
+
+    const len = Math.hypot(moveX, moveY);
+    if (len > 0) {
+        moveX = (moveX / len) * player.moveSpeed;
+        moveY = (moveY / len) * player.moveSpeed;
+        if (!isWall(player.x + moveX, player.y)) player.x += moveX;
+        if (!isWall(player.x, player.y + moveY)) player.y += moveY;
+    }
+
+    // 武器后坐力恢复
+    if (gunRecoil > 0) gunRecoil = Math.max(0, gunRecoil - 0.15);
+    if (shootFlash > 0) shootFlash--;
+
+    // 敌人受击闪烁计时
+    for (let e of enemies) {
+        if (e.hurtTimer > 0) e.hurtTimer--;
+    }
+}
+
+// 渲染画面
+function render() {
+    // 1. 画天花板和地板
+    ctx.fillStyle = '#2a2a35';
+    ctx.fillRect(0, 0, W, H / 2);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, H / 2, W, H / 2);
+
+    const fov = Math.PI / 3; // 60度视野
+
+    // 2. 射线投射画墙壁
+    for (let i = 0; i < W; i++) {
+        const rayAngle = (player.dir - fov / 2) + (i / W) * fov;
+        const eyeX = Math.cos(rayAngle);
+        const eyeY = Math.sin(rayAngle);
+
+        let dist = 0;
+        let hitWall = false;
+        while (!hitWall && dist < 20) {
+            dist += 0.05;
+            const testX = player.x + eyeX * dist;
+            const testY = player.y + eyeY * dist;
+            if (isWall(testX, testY)) hitWall = true;
+        }
+
+        // 鱼眼矫正
+        const correctedDist = dist * Math.cos(rayAngle - player.dir);
+        zBuffer[i] = dist;
+
+        const wallHeight = Math.min(H * 2, H / correctedDist);
+        const wallTop = (H - wallHeight) / 2;
+
+        // 根据距离明暗变化
+        const shade = Math.max(30, 220 - correctedDist * 22);
+        ctx.fillStyle = `rgb(${shade * 0.6}, ${shade * 0.7}, ${shade * 0.8})`;
+        ctx.fillRect(i, wallTop, 1, wallHeight);
+    }
+
+    // 3. 画敌人 (按距离从远到近排序)
+    const sortedEnemies = enemies
+        .filter(e => e.alive)
+        .map(e => ({ ...e, dist: Math.hypot(e.x - player.x, e.y - player.y) }))
+        .sort((a, b) => b.dist - a.dist);
+
+    for (let e of sortedEnemies) {
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        let angle = Math.atan2(dy, dx) - player.dir;
+        while (angle < -Math.PI) angle += Math.PI * 2;
+        while (angle > Math.PI) angle -= Math.PI * 2;
+
+        if (Math.abs(angle) < fov / 2 + 0.2) {
+            const screenX = (angle / fov + 0.5) * W;
+            const size = Math.min(H * 1.5, (H / e.dist) * 0.7);
+            const top = (H - size) / 2;
+
+            // 简单的遮挡检测 (检查敌人中心是否在墙后)
+            const centerCol = Math.floor(screenX);
+            if (centerCol >= 0 && centerCol < W && e.dist < zBuffer[centerCol]) {
+                // 画简陋的方块人敌人
+                ctx.fillStyle = e.hurtTimer > 0 ? '#fff' : '#d93838';
+                ctx.fillRect(screenX - size / 4, top + size * 0.2, size / 2, size * 0.8);
+                // 眼睛
+                ctx.fillStyle = '#ffeb3b';
+                ctx.fillRect(screenX - size / 8, top + size * 0.35, size / 10, size / 10);
+                ctx.fillRect(screenX + size / 20, top + size * 0.35, size / 10, size / 10);
+            }
+        }
+    }
+
+    // 4. 画准星
+    ctx.strokeStyle = '#0f0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W/2 - 10, H/2); ctx.lineTo(W/2 + 10, H/2);
+    ctx.moveTo(W/2, H/2 - 10); ctx.lineTo(W/2, H/2 + 10);
+    ctx.stroke();
+
+    // 5. 画简易手枪 & 开火火焰
+    const gunY = H - 110 + gunRecoil * 25;
+    if (shootFlash > 0) {
+        ctx.fillStyle = '#ffaa00';
+        ctx.beginPath();
+        ctx.arc(W/2, gunY, 25 + Math.random()*15, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.fillStyle = '#444';
+    ctx.fillRect(W/2 - 20, gunY, 40, 120);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(W/2 - 12, gunY - 20, 24, 30);
+
+    // 6. 左上角小地图
+    const mScale = 8;
+    for (let r = 0; r < map.length; r++) {
+        for (let c = 0; c < map[r].length; c++) {
+            ctx.fillStyle = map[r][c] ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.4)';
+            ctx.fillRect(10 + c * mScale, 10 + r * mScale, mScale, mScale);
+        }
+    }
+    // 小地图上的敌人
+    ctx.fillStyle = '#f00';
+    enemies.forEach(e => {
+        if (e.alive) ctx.fillRect(10 + e.x * mScale - 2, 10 + e.y * mScale - 2, 4, 4);
+    });
+    // 小地图上的玩家
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(10 + player.x * mScale - 2, 10 + player.y * mScale - 2, 4, 4);
+}
+
+function updateHUD() {
+    document.getElementById('hp').textContent = player.hp;
+    document.getElementById('score').textContent = player.score;
+    document.getElementById('enemies-left').textContent = enemies.filter(e => e.alive).length;
+}
+
+function loop() {
+    update();
+    render();
+    requestAnimationFrame(loop);
+}
+
+updateHUD();
+loop();
+</script>
+</body>
+</html>
